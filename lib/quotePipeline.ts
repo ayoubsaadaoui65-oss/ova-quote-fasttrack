@@ -36,6 +36,8 @@ export interface ExceptionLineItem {
   status: "EXCEPTION";
   requestedItem: string;
   quantity: number | null;
+  unitPriceRm: null;
+  lineTotalRm: null;
   exceptionReason: string;
   rawSnippet: string;
 }
@@ -283,6 +285,7 @@ function extractDeadline(text: string): string {
     /\b(next\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week))\b/i,
     /\b((?:today|tomorrow)\s+(?:morning|afternoon|evening|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i,
     /\b(before\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|by\s+\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i,
+    /\b(today|tomorrow)\b/i,
     /\b(urgent|asap|immediately)\b/i,
   ];
 
@@ -321,7 +324,7 @@ function stripSpecTokensForQty(segment: string): string {
 function extractQuantity(segment: string): number | null {
   const cleaned = stripSpecTokensForQty(segment);
   const qtyWithUnit = cleaned.match(
-    /\b(\d{1,6}(?:,\d{3})*)\s*(?:x|×|pcs?|pieces?|rolls?|units?|ctns?|cartons?|boxes?)\b/i
+    /\b(\d{1,6}(?:,\d{3})*)\s*(?:x|×|pcs?|pieces?|rolls?|units?|ctns?|cartons?|boxes?|pallets?|sets?|packs?|bags?|bottles?|jars?|drums?)\b/i
   );
   if (qtyWithUnit?.[1]) {
     const parsed = Number.parseInt(qtyWithUnit[1].replace(/,/g, ""), 10);
@@ -329,7 +332,7 @@ function extractQuantity(segment: string): number | null {
   }
 
   const leadingQty = cleaned.match(
-    /(?:^|[:\-]\s*|\bfor\s+|\bquote\s+)(\d{1,6}(?:,\d{3})*)\b/i
+    /(?:^|[:\-]\s*|\bfor\s+|\bquote\s+|\bneed\s+|\bwant\s+|\border\s+)(\d{1,6}(?:,\d{3})*)\b/i
   );
   if (leadingQty?.[1]) {
     const parsed = Number.parseInt(leadingQty[1].replace(/,/g, ""), 10);
@@ -402,8 +405,50 @@ function isConversationalOrLogisticsOnly(segment: string): boolean {
   return isLogistics;
 }
 
+function createExceptionItem(params: {
+  id: string;
+  requestedItem: string;
+  quantity: number | null;
+  exceptionReason: string;
+  rawSnippet: string;
+}): ExceptionLineItem {
+  return {
+    id: params.id,
+    status: "EXCEPTION",
+    requestedItem: params.requestedItem,
+    quantity: params.quantity,
+    unitPriceRm: null,
+    lineTotalRm: null,
+    exceptionReason: params.exceptionReason,
+    rawSnippet: params.rawSnippet,
+  };
+}
+
+function buildFallbackSnippet(rawText: string): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return "Unmatched / Empty Enquiry";
+  const cleaned = cleanRequestedLabel(trimmed).replace(/\s+/g, " ").trim();
+  const candidate = cleaned.length >= 3 ? cleaned : trimmed.replace(/\s+/g, " ");
+  if (candidate.length <= 90) return candidate;
+  return `${candidate.slice(0, 87).trimEnd()}...`;
+}
+
 function parseLineItems(rawText: string): QuoteLineItem[] {
-  const clauses = splitIntoClauses(rawText);
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return [
+      createExceptionItem({
+        id: "item-fallback-empty",
+        requestedItem: "Unmatched / Empty Enquiry",
+        quantity: null,
+        exceptionReason:
+          "No item specification or quantity was provided — held for human follow-up rather than guessing a quote.",
+        rawSnippet: "",
+      }),
+    ];
+  }
+
+  const clauses = splitIntoClauses(trimmed);
   const items: QuoteLineItem[] = [];
 
   clauses.forEach((clause, idx) => {
@@ -425,14 +470,15 @@ function parseLineItems(rawText: string): QuoteLineItem[] {
     // 1. Check custom print / artwork requests first
     for (const rule of CUSTOM_PRINT_PATTERNS) {
       if (rule.pattern.test(itemPhrase)) {
-        items.push({
-          id: `item-${idx}-exc`,
-          status: "EXCEPTION",
-          requestedItem: cleanedLabel,
-          quantity: qty,
-          exceptionReason: rule.reason,
-          rawSnippet: itemPhrase,
-        });
+        items.push(
+          createExceptionItem({
+            id: `item-${idx}-exc`,
+            requestedItem: cleanedLabel,
+            quantity: qty,
+            exceptionReason: rule.reason,
+            rawSnippet: itemPhrase,
+          })
+        );
         return;
       }
     }
@@ -441,29 +487,31 @@ function parseLineItems(rawText: string): QuoteLineItem[] {
     const unlistedDim = detectUnlistedDimension(itemPhrase);
     for (const rule of CUSTOM_SPEC_PATTERNS) {
       if (rule.pattern.test(itemPhrase)) {
-        items.push({
-          id: `item-${idx}-exc`,
-          status: "EXCEPTION",
-          requestedItem: cleanedLabel,
-          quantity: qty,
-          exceptionReason: unlistedDim
-            ? `Unlisted custom dimension (${unlistedDim}cm) & custom spec not in Master Rate Card — held for human pricing rather than guessing a rate.`
-            : rule.reason,
-          rawSnippet: itemPhrase,
-        });
+        items.push(
+          createExceptionItem({
+            id: `item-${idx}-exc`,
+            requestedItem: cleanedLabel,
+            quantity: qty,
+            exceptionReason: unlistedDim
+              ? `Unlisted custom dimension (${unlistedDim}cm) & custom spec not in Master Rate Card — held for human pricing rather than guessing a rate.`
+              : rule.reason,
+            rawSnippet: itemPhrase,
+          })
+        );
         return;
       }
     }
 
     if (unlistedDim) {
-      items.push({
-        id: `item-${idx}-exc`,
-        status: "EXCEPTION",
-        requestedItem: cleanedLabel,
-        quantity: qty,
-        exceptionReason: `Dimension ${unlistedDim}cm does not match any standard SKU in Master Rate Card — held for human review.`,
-        rawSnippet: itemPhrase,
-      });
+      items.push(
+        createExceptionItem({
+          id: `item-${idx}-exc`,
+          requestedItem: cleanedLabel,
+          quantity: qty,
+          exceptionReason: `Dimension ${unlistedDim}cm does not match any standard SKU in Master Rate Card — held for human review.`,
+          rawSnippet: itemPhrase,
+        })
+      );
       return;
     }
 
@@ -471,15 +519,16 @@ function parseLineItems(rawText: string): QuoteLineItem[] {
     const matchedSku = matchRateCardSku(itemPhrase);
     if (matchedSku) {
       if (qty === null) {
-        items.push({
-          id: `item-${idx}-exc`,
-          status: "EXCEPTION",
-          requestedItem: `${matchedSku.name} (${matchedSku.spec})`,
-          quantity: null,
-          exceptionReason:
-            "Matched SKU in rate card, but order quantity was missing or ambiguous — held for quantity confirmation.",
-          rawSnippet: itemPhrase,
-        });
+        items.push(
+          createExceptionItem({
+            id: `item-${idx}-exc`,
+            requestedItem: `${matchedSku.name} (${matchedSku.spec})`,
+            quantity: null,
+            exceptionReason:
+              "Matched SKU in rate card, but order quantity was missing or ambiguous — held for quantity confirmation.",
+            rawSnippet: itemPhrase,
+          })
+        );
         return;
       }
 
@@ -499,24 +548,41 @@ function parseLineItems(rawText: string): QuoteLineItem[] {
       return;
     }
 
-    // 4. Catch any other unmatched packaging item with a quantity or product keyword
+    // 4. Catch any other unmatched item with a quantity or product keyword
     if (
       qty !== null ||
       /\b(?:box|carton|wrap|tape|film|pallet|bag|mailer|sticker|label|custom)\b/i.test(
         itemPhrase
       )
     ) {
-      items.push({
-        id: `item-${idx}-exc`,
-        status: "EXCEPTION",
-        requestedItem: cleanedLabel,
-        quantity: qty,
-        exceptionReason:
-          "Item not found in Master SKU Rate Card — held for manual sales verification to avoid hallucinated pricing.",
-        rawSnippet: itemPhrase,
-      });
+      items.push(
+        createExceptionItem({
+          id: `item-${idx}-exc`,
+          requestedItem: cleanedLabel,
+          quantity: qty,
+          exceptionReason:
+            "This item is not in the sample packaging rate card — held for manual rate-card or custom pricing review rather than guessing.",
+          rawSnippet: itemPhrase,
+        })
+      );
     }
   });
+
+  // 5. Fallback for vague, conversational, or off-catalog enquiries with zero parsed line items
+  if (items.length === 0) {
+    const fallbackQty = extractQuantity(trimmed);
+    const snippet = buildFallbackSnippet(trimmed);
+    items.push(
+      createExceptionItem({
+        id: "item-fallback-unmatched",
+        requestedItem: snippet || "Unmatched / Custom Enquiry Spec",
+        quantity: fallbackQty,
+        exceptionReason:
+          "No items matched the sample packaging rate card (or item specs/quantities were ambiguous) — held for manual rate-card or custom pricing check rather than guessing.",
+        rawSnippet: trimmed,
+      })
+    );
+  }
 
   return items;
 }
@@ -538,33 +604,56 @@ function buildWhatsappDraft(params: {
     (item): item is ExceptionLineItem => item.status === "EXCEPTION"
   );
 
+  const locationPart =
+    location !== "Not Specified" ? ` (${location})` : "";
+
+  // Polite acknowledgment & holding note when zero standard SKUs matched (avoid RM 0.00 quote)
+  if (matched.length === 0) {
+    const lines: string[] = [
+      `Hi! Thanks for reaching out. We have received your enquiry (Ref: ${enquiryId}) and our team is reviewing it now.`,
+      "",
+      "Details Noted:",
+    ];
+
+    exceptions.forEach((exc) => {
+      const qtyLabel =
+        exc.quantity !== null
+          ? ` (Qty noted: ${exc.quantity.toLocaleString("en-MY")})`
+          : "";
+      lines.push(`- ${exc.requestedItem}${qtyLabel}`);
+    });
+
+    lines.push("");
+    lines.push("Fulfillment & Timeline:");
+    lines.push(`- Mode: ${fulfillmentType}${locationPart}`);
+    lines.push(`- Target Timeline: ${deadline}`);
+    lines.push("");
+    lines.push(
+      "Because these items are outside our standard packaging rate card or require custom specifications, we are checking pricing against our rate sheet and custom production options and will send your confirmed quote shortly."
+    );
+
+    return lines.join("\n");
+  }
+
   const lines: string[] = [
     `Hi! Thanks for reaching out. Here is your draft quotation (Ref: ${enquiryId}):`,
     "",
+    "Standard Rate-Card Items:",
   ];
 
-  if (matched.length > 0) {
-    lines.push("Standard Rate-Card Items:");
-    matched.forEach((item, index) => {
-      lines.push(
-        `${index + 1}. ${item.name} (${item.spec}, SKU: ${item.sku})`
-      );
-      lines.push(
-        `   ${item.quantity.toLocaleString("en-MY")} ${item.unit} x ${formatRm(item.unitPriceRm)} = ${formatRm(item.lineTotalRm)}`
-      );
-    });
-    lines.push("");
-    lines.push(`Auto-Priced Subtotal: ${formatRm(subtotalRm)}`);
-  } else {
+  matched.forEach((item, index) => {
     lines.push(
-      "Standard Rate-Card Items: No standard SKUs matched from the rate card."
+      `${index + 1}. ${item.name} (${item.spec}, SKU: ${item.sku})`
     );
-  }
+    lines.push(
+      `   ${item.quantity.toLocaleString("en-MY")} ${item.unit} x ${formatRm(item.unitPriceRm)} = ${formatRm(item.lineTotalRm)}`
+    );
+  });
 
   lines.push("");
+  lines.push(`Auto-Priced Subtotal: ${formatRm(subtotalRm)}`);
+  lines.push("");
   lines.push("Fulfillment & Timeline:");
-  const locationPart =
-    location !== "Not Specified" ? ` (${location})` : "";
   lines.push(`- Mode: ${fulfillmentType}${locationPart}`);
   lines.push(`- Target Timeline: ${deadline}`);
 

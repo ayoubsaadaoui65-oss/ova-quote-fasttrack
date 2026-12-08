@@ -305,70 +305,75 @@ export default function Home() {
               </div>
             </dl>
 
-            {/* Itemized Validation Rows */}
-            {result.items.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-400">
-                No recognizable packaging items found. Select a scenario or
-                enter quantities and item descriptions.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-800/80">
-                {result.items.map((item) =>
-                  item.status === "MATCHED" ? (
-                    <div
-                      key={item.id}
-                      className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                            MATCHED
-                          </span>
-                          <span className="font-mono text-xs text-sky-300">
-                            {item.sku}
-                          </span>
-                        </div>
-                        <div className="text-sm font-medium text-slate-100">
-                          {item.name}{" "}
-                          <span className="text-xs font-normal text-slate-400">
-                            ({item.spec})
-                          </span>
-                        </div>
-                        <div className="font-mono text-xs text-slate-400">
-                          {item.quantity.toLocaleString("en-MY")} {item.unit} ×{" "}
-                          {formatRm(item.unitPriceRm)}
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right font-mono text-sm font-semibold text-emerald-300">
-                        {formatRm(item.lineTotalRm)}
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      key={item.id}
-                      className="py-3.5 first:pt-0 last:pb-0 space-y-1.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
-                          EXCEPTION — Human Review
-                        </span>
-                        {item.quantity !== null && (
-                          <span className="font-mono text-xs text-amber-200/80">
-                            Qty: {item.quantity.toLocaleString("en-MY")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-sm font-medium text-amber-100">
-                        {item.requestedItem}
-                      </div>
-                      <p className="text-xs leading-relaxed text-amber-200/75">
-                        {item.exceptionReason}
-                      </p>
-                    </div>
-                  )
-                )}
+            {/* Guardrail Note when exceptions or unmatched items exist */}
+            {!isAutoMatched && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200">
+                <span className="font-semibold text-amber-100">
+                  Price Guardrail Active:
+                </span>{" "}
+                {result.matchedCount === 0
+                  ? "No standard rate-card SKUs matched. Custom or non-rate-card items are held for human confirmation instead of guessing a price."
+                  : "Custom or unlisted items are held for human confirmation instead of guessing a price. Only verified rate-card SKUs are included below."}
               </div>
             )}
+
+            {/* Itemized Validation Rows */}
+            <div className="divide-y divide-slate-800/80">
+              {result.items.map((item) =>
+                item.status === "MATCHED" ? (
+                  <div
+                    key={item.id}
+                    className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                          MATCHED
+                        </span>
+                        <span className="font-mono text-xs text-sky-300">
+                          {item.sku}
+                        </span>
+                      </div>
+                      <div className="text-sm font-medium text-slate-100">
+                        {item.name}{" "}
+                        <span className="text-xs font-normal text-slate-400">
+                          ({item.spec})
+                        </span>
+                      </div>
+                      <div className="font-mono text-xs text-slate-400">
+                        {item.quantity.toLocaleString("en-MY")} {item.unit} ×{" "}
+                        {formatRm(item.unitPriceRm)}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-sm font-semibold text-emerald-300">
+                      {formatRm(item.lineTotalRm)}
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={item.id}
+                    className="py-3.5 first:pt-0 last:pb-0 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                        EXCEPTION — Human Review
+                      </span>
+                      <span className="font-mono text-xs text-amber-200/80">
+                        {item.quantity !== null
+                          ? `Qty: ${item.quantity.toLocaleString("en-MY")}`
+                          : "Qty: Unspecified"}
+                      </span>
+                    </div>
+                    <div className="text-sm font-medium text-amber-100">
+                      {item.requestedItem}
+                    </div>
+                    <p className="text-xs leading-relaxed text-amber-200/75">
+                      {item.exceptionReason}
+                    </p>
+                  </div>
+                )
+              )}
+            </div>
 
             {/* Auto-Priced Subtotal */}
             <div className="flex items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
@@ -376,14 +381,28 @@ export default function Home() {
                 <div className="text-xs font-medium text-slate-300">
                   Auto-Priced Subtotal (RM)
                 </div>
-                {result.exceptionCount > 0 && (
-                  <div className="mt-0.5 text-[11px] text-slate-500">
-                    Excludes flagged custom items awaiting confirmation
+                {result.matchedCount === 0 ? (
+                  <div className="mt-0.5 text-[11px] text-amber-300/80">
+                    Pending manual pricing — 0 rate-card SKUs matched
                   </div>
+                ) : (
+                  result.exceptionCount > 0 && (
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      Excludes flagged custom items awaiting confirmation
+                    </div>
+                  )
                 )}
               </div>
-              <div className="font-mono text-xl font-bold text-emerald-400 shrink-0">
-                {formatRm(result.subtotalRm)}
+              <div
+                className={`font-mono text-xl font-bold shrink-0 ${
+                  result.matchedCount === 0
+                    ? "text-amber-300"
+                    : "text-emerald-400"
+                }`}
+              >
+                {result.matchedCount === 0
+                  ? "Pending Review"
+                  : formatRm(result.subtotalRm)}
               </div>
             </div>
           </section>
@@ -481,8 +500,16 @@ export default function Home() {
                           <td className="px-3 py-2.5 align-top font-mono text-[11px] text-sky-300 break-all">
                             {entry.campaignTag}
                           </td>
-                          <td className="px-3 py-2.5 align-top text-right font-mono font-semibold text-emerald-300 whitespace-nowrap">
-                            {formatRm(entry.subtotalRm)}
+                          <td
+                            className={`px-3 py-2.5 align-top text-right font-mono font-semibold whitespace-nowrap ${
+                              entry.matchedCount === 0
+                                ? "text-amber-300"
+                                : "text-emerald-300"
+                            }`}
+                          >
+                            {entry.matchedCount === 0
+                              ? "Pending"
+                              : formatRm(entry.subtotalRm)}
                           </td>
                         </tr>
                       );
